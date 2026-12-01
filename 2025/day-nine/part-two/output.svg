@@ -501,5 +501,6 @@
     <circle cx="97828" cy="50003" r="144.9855"/>
   </g>
   <!-- <polygon points="95169,34393 95169,65382 4109,65682 4109,34393" fill="none" stroke="blue" stroke-width="96.65700000000001"/> -->
-  <polygon points="95169,33274 95169,65382 5112,65682 5112,33274" fill="none" stroke="blue" stroke-width="96.65700000000001"/>
+  <polygon points="94601,50003 5393,50003 5393,67814 94601,67814" fill="none" stroke="blue" stroke-width="96.65700000000001"/>
+  <!-- ((94601, 50003), (5393, 67814)) -->
 </svg>
