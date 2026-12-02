@@ -1,7 +1,6 @@
 module Main (main) where
 
 import Control.Monad (foldM)
-import Data.Function ((&))
 import qualified Data.Map.Strict as Map
 import System.Environment (getArgs)
 import System.Exit (die)
@@ -17,25 +16,27 @@ lookupColour c =
     Nothing -> Left ("Unknown colour: " ++ show c)
 
 calculateTotalDistance :: [Char] -> Either String Int
-calculateTotalDistance coloursTraversed =
-  let positions = map lookupColour coloursTraversed
-      step prev next =
-        let delta = next - (prev `mod` 6)
-         in if delta <= 0 then delta + 6 else delta
-      add total result = do
-        distance <- result
-        pure $! total + distance
-   in positions
-        & zipWith (liftA2 step) (Right 6 : positions)
-        & foldM add 0
+calculateTotalDistance =
+  foldM add 0 . distances . map lookupColour
+  where
+    distances positions =
+      zipWith (liftA2 step) (Right 6 : positions) positions
+
+    step prev next = (next - prev - 1) `mod` 6 + 1
+
+    add total result = do
+      distance <- result
+      pure $! total + distance
 
 main :: IO ()
 main = do
   args <- getArgs
   output <- case args of
-    [path] -> do
-      coloursTraversed <- takeWhile (/= '\n') <$> readFile path
-      either die pure (calculateTotalDistance coloursTraversed)
+    [path] ->
+      readFile path
+        >>= either die pure
+          . calculateTotalDistance
+          . takeWhile (/= '\n')
     _ -> die "Invalid path"
 
   print output
