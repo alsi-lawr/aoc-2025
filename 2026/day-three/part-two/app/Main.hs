@@ -1,24 +1,27 @@
 module Main (main) where
 
-import Data.Array (Array, listArray, (!))
-import Data.Bits (popCount, shift, shiftL, shiftR, (.&.), (.|.))
+import Data.Array.Unboxed (UArray, bounds, listArray, (!))
 import System.Environment (getArgs)
 import System.Exit (die)
 
+type ForestMap = UArray (Int, Int) Bool
+
 parseForestMap :: String -> Either String ForestMap
-parseForestMap contents =
-  case lines contents of
-    [] -> Right (0, [])
-    rows@(firstRow : _) ->
-      (,) (length firstRow) <$> traverse parseTrees rows
+parseForestMap contents = do
+  rows <- traverse parseTrees (lines contents)
+  let height = length rows
+      width = case rows of
+        [] -> 0
+        row : _ -> length row
+  pure $
+    listArray
+      ((0, 0), (height - 1, width - 1))
+      [cell == '#' | row <- rows, cell <- row]
   where
     parseTrees forestLine
-      | all (`elem` "#.") forestLine =
-          Right (foldr encode 0 forestLine)
+      | all (`elem` "#.") forestLine = Right forestLine
       | otherwise =
           Left ("expected forest line, got " ++ show forestLine)
-    encode cell bits =
-      shiftL bits 1 .|. (if cell == '#' then 1 else 0)
 
 data Coord = Coord
   { x :: Int,
@@ -26,25 +29,22 @@ data Coord = Coord
   }
   deriving (Show, Eq)
 
-type ForestMap = (Int, [Integer])
-
 searchForest :: ForestMap -> Int
-searchForest (width, forestMap) =
-  sum
-    [ popCount $
-        (rows ! rowIndex)
-          .&. shiftR (rows ! (rowIndex + dy)) dx
-          .&. shiftL (rows ! (rowIndex + dx)) dy
-          .&. shift (rows ! (rowIndex + dx + dy)) (dy - dx)
-    | dx <- [1 .. limit],
-      dy <- [0 .. limit - dx],
-      rowIndex <- [0 .. height - dx - dy - 1]
+searchForest forestMap =
+  length
+    [ ()
+    | rowIndex <- [0 .. maxY],
+      colIndex <- [0 .. maxX],
+      isTree colIndex rowIndex,
+      dx <- [1 .. min (maxX - colIndex) (maxY - rowIndex)],
+      dy <- [0 .. min colIndex (maxY - rowIndex - dx)],
+      isTree (colIndex + dx) (rowIndex + dy),
+      isTree (colIndex - dy) (rowIndex + dx),
+      isTree (colIndex + dx - dy) (rowIndex + dx + dy)
     ]
   where
-    height = length forestMap
-    limit = min width height - 1
-    rows :: Array Int Integer
-    rows = listArray (0, height - 1) forestMap
+    ((_, _), (maxY, maxX)) = bounds forestMap
+    isTree col row = forestMap ! (row, col)
 
 main :: IO ()
 main = do
