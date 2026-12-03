@@ -1,20 +1,24 @@
 module Main (main) where
 
-import Data.Function ((&))
+import Data.Array (Array, listArray, (!))
+import Data.Bits (popCount, shift, shiftL, shiftR, (.&.), (.|.))
 import System.Environment (getArgs)
 import System.Exit (die)
 
 parseForestMap :: String -> Either String ForestMap
 parseForestMap contents =
-  traverse parseTrees (lines contents)
+  case lines contents of
+    [] -> Right (0, [])
+    rows@(firstRow : _) ->
+      (,) (length firstRow) <$> traverse parseTrees rows
   where
     parseTrees forestLine
       | all (`elem` "#.") forestLine =
-          forestLine
-            & map (== '#')
-            & Right
+          Right (foldr encode 0 forestLine)
       | otherwise =
           Left ("expected forest line, got " ++ show forestLine)
+    encode cell bits =
+      shiftL bits 1 .|. (if cell == '#' then 1 else 0)
 
 data Coord = Coord
   { x :: Int,
@@ -22,26 +26,25 @@ data Coord = Coord
   }
   deriving (Show, Eq)
 
-type ForestMap = [[Bool]]
+type ForestMap = (Int, [Integer])
 
 searchForest :: ForestMap -> Int
-searchForest [] = 0
-searchForest forestMap@(firstRow : _) =
-  length
-    [ ()
-    | (rowIndex, row) <- zip [0 ..] forestMap,
-      (colIndex, tree) <- zip [0 ..] row,
-      tree,
-      dx <- [1 .. min (width - colIndex - 1) (height - rowIndex - 1)],
-      dy <- [0 .. min colIndex (height - rowIndex - dx - 1)],
-      isTree (colIndex + dx) (rowIndex + dy),
-      isTree (colIndex - dy) (rowIndex + dx),
-      isTree (colIndex + dx - dy) (rowIndex + dx + dy)
+searchForest (width, forestMap) =
+  sum
+    [ popCount $
+        (rows ! rowIndex)
+          .&. shiftR (rows ! (rowIndex + dy)) dx
+          .&. shiftL (rows ! (rowIndex + dx)) dy
+          .&. shift (rows ! (rowIndex + dx + dy)) (dy - dx)
+    | dx <- [1 .. limit],
+      dy <- [0 .. limit - dx],
+      rowIndex <- [0 .. height - dx - dy - 1]
     ]
   where
     height = length forestMap
-    width = length firstRow
-    isTree col row = (forestMap !! row) !! col
+    limit = min width height - 1
+    rows :: Array Int Integer
+    rows = listArray (0, height - 1) forestMap
 
 main :: IO ()
 main = do
