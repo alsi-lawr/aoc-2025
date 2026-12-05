@@ -1,18 +1,25 @@
 module Main (main) where
 
-import Data.Function ((&))
+import Data.Array.Unboxed (UArray, bounds, listArray, (!))
 import System.Environment (getArgs)
 import System.Exit (die)
 
+type ForestMap = UArray (Int, Int) Bool
+
 parseForestMap :: String -> Either String ForestMap
-parseForestMap contents =
-  traverse parseTrees (lines contents)
+parseForestMap contents = do
+  rows <- traverse parseTrees (lines contents)
+  let height = length rows
+      width = case rows of
+        [] -> 0
+        row : _ -> length row
+  pure $
+    listArray
+      ((0, 0), (height - 1, width - 1))
+      [cell == '#' | row <- rows, cell <- row]
   where
     parseTrees forestLine
-      | all (`elem` "#.") forestLine =
-          forestLine
-            & map (== '#')
-            & Right
+      | all (`elem` "#.") forestLine = Right forestLine
       | otherwise =
           Left ("expected forest line, got " ++ show forestLine)
 
@@ -22,25 +29,21 @@ data Coord = Coord
   }
   deriving (Show, Eq)
 
-type ForestMap = [[Bool]]
-
 searchForest :: ForestMap -> Int
-searchForest [] = 0
-searchForest forestMap@(firstRow : _) =
+searchForest forestMap =
   length
     [ ()
-    | (rowIndex, row) <- zip [0 ..] forestMap,
-      (colIndex, tree) <- zip [0 ..] row,
-      tree,
-      s <- [1 .. min (width - colIndex - 1) (height - rowIndex - 1)],
-      row !! (colIndex + s),
-      let bottomRow = forestMap !! (rowIndex + s),
-      bottomRow !! colIndex,
-      bottomRow !! (colIndex + s)
+    | rowIndex <- [0 .. maxY],
+      colIndex <- [0 .. maxX],
+      isTree colIndex rowIndex,
+      s <- [1 .. min (maxX - colIndex) (maxY - rowIndex)],
+      isTree (colIndex + s) rowIndex,
+      isTree colIndex (rowIndex + s),
+      isTree (colIndex + s) (rowIndex + s)
     ]
   where
-    height = length forestMap
-    width = length firstRow
+    ((_, _), (maxY, maxX)) = bounds forestMap
+    isTree col row = forestMap ! (row, col)
 
 main :: IO ()
 main = do
