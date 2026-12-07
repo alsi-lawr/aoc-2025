@@ -1,23 +1,24 @@
 {-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE OverloadedStrings #-}
 
 module Main (main) where
 
-import Control.Monad ((>=>))
+import Control.Monad (foldM, (>=>))
 import Data.Bits (shiftL, (.|.))
+import qualified Data.ByteString.Char8 as BS
 import Data.Char (ord)
 import qualified Data.IntMap.Lazy as Map
 import qualified Data.IntSet as Set
 import Data.Ratio (Ratio, (%))
 import System.Environment (getArgs)
 import System.Exit (die)
-import Text.Read (readMaybe)
 
 type Label = Int
 
+type Coord = (Ratio Int, Ratio Int)
+
 shovelLabel :: Label
 shovelLabel = 646437036
-
-type Coord = (Ratio Int, Ratio Int)
 
 data Instruction
   = Position Coord
@@ -26,53 +27,51 @@ data Instruction
 
 type Instructions = Map.IntMap (Either String Instruction)
 
-parseLabel :: String -> Either String Label
-parseLabel input = go 0 6 input
+parseLabel :: BS.ByteString -> Either String Label
+parseLabel input
+  | BS.null input || BS.length input > 6 = invalid
+  | encoded < 0 = invalid
+  | otherwise = Right encoded
   where
-    invalid = Left ("Invalid label: " ++ show input)
+    invalid = Left ("Invalid label: " ++ BS.unpack input)
+    encoded = BS.foldl' encode 0 input
 
-    go :: Int -> Int -> String -> Either String Label
-    go !acc _ []
-      | acc /= 0 = Right acc
-      | otherwise = invalid
-    go !acc !remaining (c : cs)
-      | remaining > 0 && c >= 'A' && c <= 'Z' =
-          go
-            (shiftL acc 5 .|. (ord c - ord 'A' + 1))
-            (remaining - 1)
-            cs
-      | otherwise = invalid
+    encode acc c
+      | acc >= 0 && c >= 'A' && c <= 'Z' =
+          shiftL acc 5 .|. (ord c - ord 'A' + 1)
+      | otherwise = -1
 
-parseCoord :: String -> Either String Coord
+parseCoord :: BS.ByteString -> Either String Coord
 parseCoord input =
-  case break (== ',') input of
-    (x, ',' : y) ->
-      (,) <$> parseComponent x <*> parseComponent y
-    _ -> invalid
-  where
-    invalid = Left ("Invalid coordinate: " ++ show input)
+  case BS.readInt input of
+    Just (x, remainder)
+      | Just (',', rest) <- BS.uncons remainder,
+        Just (y, end) <- BS.readInt rest,
+        BS.null end ->
+          Right (x % 1, y % 1)
+    _ -> Left ("Invalid coordinate: " ++ BS.unpack input)
 
-    parseComponent ('+' : xs) = parseComponent xs
-    parseComponent xs =
-      maybe invalid (Right . (% 1)) (readMaybe xs)
-
-parseLine :: String -> Either String (Label, Either String Instruction)
+parseLine :: BS.ByteString -> Either String (Label, Either String Instruction)
 parseLine line =
-  case words line of
+  case BS.words line of
     [label, "is", "at", coord] ->
       entry label (Position <$> parseCoord coord)
     [label, "is", coord, "from", origin] ->
       entry label (Offset <$> parseCoord coord <*> parseLabel origin)
     [label, "is", "between", a, "and", b] ->
       entry label (Midpoint <$> parseLabel a <*> parseLabel b)
-    _ -> Left ("Invalid instruction: " ++ show line)
+    _ -> Left ("Invalid instruction: " ++ BS.unpack line)
   where
     entry label instruction =
       (\key -> (key, instruction)) <$> parseLabel label
 
-parseInstructions :: String -> Either String Instructions
+parseInstructions :: BS.ByteString -> Either String Instructions
 parseInstructions =
-  fmap Map.fromList . traverse parseLine . lines
+  foldM insertInstruction Map.empty . BS.lines
+  where
+    insertInstruction !instructions line = do
+      (label, instruction) <- parseLine line
+      pure $! Map.insert label instruction instructions
 
 evaluate :: (Label -> Either String Coord) -> Instruction -> Either String Coord
 evaluate _ (Position coord) =
@@ -101,7 +100,7 @@ main = do
   args <- getArgs
   output <- case args of
     [path] ->
-      readFile path
+      BS.readFile path
         >>= either die pure
           . ( parseInstructions >=> \instructions ->
                 solve instructions Set.empty shovelLabel
