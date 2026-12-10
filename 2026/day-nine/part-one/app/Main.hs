@@ -6,10 +6,12 @@
 -- https://hackage-content.haskell.org/package/csp-1.4.0/docs/Control-Monad-CSP.html
 -- https://www.cs.tufts.edu/~nr/cs257/archive/richard-bird/sudoku.pdf
 -- https://www.cs.ox.ac.uk/publications/books/functional/Chapter05Programs.zip
-
 module Main (main) where
 
+import Control.Monad.ST (ST)
 import Data.Array (Array, assocs, bounds, listArray, (!))
+import Data.Array.MArray (readArray, thaw, writeArray)
+import Data.Array.ST (STArray, runSTArray)
 import qualified Data.ByteString.Char8 as BS
 import Data.Ix (inRange)
 import System.Environment (getArgs)
@@ -86,11 +88,16 @@ constraintFrom direction (Trace trace)
   | connects trace (invertDirection direction) = Required
   | otherwise = Forbidden
 
-constraintAt :: Grid -> Coord -> Direction -> Constraint
-constraintAt grid coord direction
-  | inRange (bounds grid) neighbour =
-      constraintFrom direction (grid ! neighbour)
-  | otherwise = Forbidden
+constraintAt ::
+  STArray s Coord Tile ->
+  (Coord, Coord) ->
+  Coord ->
+  Direction ->
+  ST s Constraint
+constraintAt grid limits coord direction
+  | inRange limits neighbour =
+      constraintFrom direction <$> readArray grid neighbour
+  | otherwise = pure Forbidden
   where
     neighbour = move coord direction
 
@@ -124,21 +131,46 @@ resolveTile constraint Damaged =
         Unconstrained -> True
 resolveTile _ tile = tile
 
-resolveAllTiles :: Grid -> Grid
-resolveAllTiles grid =
-  listArray
-    (bounds grid)
-    [ resolveTile (constraintAt grid coord) tile
-    | (coord, tile) <- assocs grid
-    ]
+process ::
+  STArray s Coord Tile ->
+  (Coord, Coord) ->
+  [Coord] ->
+  ST s ()
+process _ _ [] = pure ()
+process grid limits (coord : rest) = do
+  tile <- readArray grid coord
 
-many :: (Eq a) => (a -> a) -> a -> a
-many f x = if x == y then x else many f y
+  case tile of
+    Damaged -> do
+      north <- constraintAt grid limits coord North
+      south <- constraintAt grid limits coord South
+      east <- constraintAt grid limits coord East
+      west <- constraintAt grid limits coord West
+
+      let constraint North = north
+          constraint South = south
+          constraint East = east
+          constraint West = west
+
+      case resolveTile constraint Damaged of
+        Trace trace -> do
+          writeArray grid coord (Trace trace)
+          process grid limits (neighbours ++ rest)
+        _ -> process grid limits rest
+    _ -> process grid limits rest
   where
-    y = f x
+    neighbours =
+      filter
+        (inRange limits)
+        [move coord d | d <- [North, South, East, West]]
 
 solve :: Grid -> Grid
-solve = many resolveAllTiles
+solve grid = runSTArray $ do
+  mutableGrid <- thaw grid
+  process mutableGrid (bounds grid) damaged
+  pure mutableGrid
+  where
+    damaged = [coord | (coord, Damaged) <- assocs grid]
 
 positionFactor :: Coord -> Integer
 positionFactor (row, col) =
@@ -168,7 +200,7 @@ main = do
         Just grid -> do
           let solved = solve grid
           BS.putStr (renderGrid solved)
-          (print . calculatePrintTime) solved
+          print (calculatePrintTime solved)
         Nothing -> die "Invalid grid"
     _ -> die "Invalid path"
 
