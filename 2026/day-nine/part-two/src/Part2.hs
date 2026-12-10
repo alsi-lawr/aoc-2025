@@ -1,96 +1,102 @@
-module Part2 (search) where
+module Part2 (solve) where
 
 import Board
 import Constraints
-import Data.Array (assocs, bounds, (!), (//))
+import Data.Array (assocs, (//))
 import Data.Foldable (asum)
-import Data.Ix (inRange)
+import Data.Graph (components, graphFromEdges)
 import Data.List (minimumBy)
+import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
-import qualified Data.Set as Set
-import Part1 (solve)
+import Data.Tree (flatten)
 
-traceNeighbours :: Grid -> Coord -> [Coord]
-traceNeighbours grid coord =
-  case grid ! coord of
-    Trace trace ->
-      [ neighbour
-      | direction <- directions,
-        connects trace direction,
-        let neighbour = move coord direction,
-        inRange (bounds grid) neighbour,
-        Trace adjacent <- [grid ! neighbour],
-        connects adjacent (invertDirection direction)
-      ]
-    _ -> []
+type Domains = Map.Map Coord [Trace]
 
-connectedComponent :: Grid -> Coord -> Set.Set Coord
-connectedComponent grid start = visit Set.empty [start]
+solve :: Grid -> Maybe Grid
+solve grid = do
+  solved <- search initial
+  pure (grid // [(p, Trace t) | (p, [t]) <- Map.toList solved])
   where
-    visit seen [] = seen
-    visit seen (coord : rest)
-      | Set.member coord seen = visit seen rest
-      | otherwise =
-          visit
-            (Set.insert coord seen)
-            (traceNeighbours grid coord ++ rest)
-
-hasPrematureLoop :: Grid -> Bool
-hasPrematureLoop grid = visit Set.empty traceCoords
-  where
-    totalTiles =
-      length [() | (_, tile) <- assocs grid, tile /= Obstruction]
-
-    traceCoords =
-      [coord | (coord, Trace _) <- assocs grid]
-
-    visit _ [] = False
-    visit seen (coord : rest)
-      | Set.member coord seen = visit seen rest
-      | closed && Set.size component < totalTiles = True
-      | otherwise = visit (Set.union seen component) rest
-      where
-        component = connectedComponent grid coord
-
-        closed =
-          all
-            ((== 2) . length . traceNeighbours grid)
-            (Set.toList component)
-
-validKnownTraces :: Grid -> Bool
-validKnownTraces grid =
-  and
-    [ traceCompatible (gridConstraint grid coord) trace
-    | (coord, Trace trace) <- assocs grid
-    ]
-
-damagedCandidates :: Grid -> [(Coord, [Trace])]
-damagedCandidates grid =
-  [ (coord, candidateTraces (gridConstraint grid coord))
-  | (coord, Damaged) <- assocs grid
-  ]
-
-search :: Grid -> Maybe Grid
-search input
-  | not (validKnownTraces grid) = Nothing
-  | any (null . snd) candidates = Nothing
-  | hasPrematureLoop grid = Nothing
-  | null candidates =
-      if any isTrace (assocs grid)
-        then Just grid
-        else Nothing
-  | otherwise =
-      asum
-        [ search (grid // [(coord, Trace trace)])
-        | trace <- possibilities
+    initial =
+      Map.fromList
+        [ (p, candidates p tile)
+        | (p, tile) <- assocs grid,
+          tile /= Obstruction
         ]
+
+    candidates _ (Trace t) = [t]
+    candidates p Damaged = candidateTraces (gridConstraint grid p)
+    candidates _ _ = []
+
+search :: Domains -> Maybe Domains
+search input = do
+  domains <- propagate input
+  case filter ((> 1) . length . snd) (Map.toList domains) of
+    [] -> Just domains
+    unresolved ->
+      let (p, ts) = minimumBy (comparing (length . snd)) unresolved
+       in asum
+            [search (Map.insert p [t] domains) | t <- ts]
+
+propagate :: Domains -> Maybe Domains
+propagate domains
+  | any null domains = Nothing
+  | length (groups possible) /= 1 = Nothing
+  | domains == next = Just domains
+  | otherwise = propagate next
   where
-    grid = solve input
+    next =
+      Map.mapWithKey
+        (\p -> filter (\t -> all (valid p t) directions))
+        domains
 
-    candidates = damagedCandidates grid
+    edge test p d q =
+      case Map.lookup q domains of
+        Nothing -> False
+        Just ts ->
+          test (`connects` d) (domains Map.! p)
+            && test (`connects` invertDirection d) ts
 
-    (coord, possibilities) =
-      minimumBy (comparing (length . snd)) candidates
+    possible = edge any
+    forced = edge all
 
-    isTrace (_, Trace _) = True
-    isTrace _ = False
+    groups connected =
+      let (graph, node, _) =
+            graphFromEdges
+              [ ( p,
+                  p,
+                  [ q
+                  | d <- directions,
+                    let q = move p d,
+                    connected p d q
+                  ]
+                )
+              | p <- Map.keys domains
+              ]
+       in map
+            (map (\v -> let (p, _, _) = node v in p) . flatten)
+            (components graph)
+
+    componentMap =
+      Map.fromList
+        [ (p, (root, length group))
+        | group@(root : _) <- groups forced,
+          p <- group
+        ]
+
+    premature p q =
+      let (a, size) = componentMap Map.! p
+          (b, _) = componentMap Map.! q
+       in a == b && size < Map.size domains
+
+    valid p t d
+      | connects t d =
+          possible p d q
+            && (forced p d q || not (premature p q))
+      | otherwise =
+          maybe
+            True
+            (any (\s -> not (connects s (invertDirection d))))
+            (Map.lookup q domains)
+      where
+        q = move p d

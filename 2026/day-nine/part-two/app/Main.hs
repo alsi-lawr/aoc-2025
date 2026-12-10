@@ -26,7 +26,7 @@ main = do
         Just grid -> do
           let partial = Part1.solve grid
 
-          case Part2.search partial of
+          case Part2.solve partial of
             Just solved -> do
               BS.putStr (renderGrid solved)
               print (calculatePrintTime solved)
